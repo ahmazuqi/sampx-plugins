@@ -1,0 +1,102 @@
+name: Build libsampx.so for Android
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a]
+    
+    steps:
+    - name: Checkout SAMPX
+      uses: actions/checkout@v3
+      with:
+        path: sampx-plugins
+    
+    - name: Checkout AndroidModLoader
+      uses: actions/checkout@v3
+      with:
+        repository: RusJJ/AndroidModLoader
+        path: AndroidModLoader
+    
+    - name: Setup Android NDK
+      uses: nttld/setup-ndk@v1
+      with:
+        ndk-version: r25c
+        add-to-path: true
+    
+    - name: Install CMake and Ninja
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake ninja-build
+        cmake --version
+        ninja --version
+    
+    - name: Configure CMake
+      run: |
+        cd sampx-plugins
+        cmake -S android -B android/build-${{ matrix.abi }} -G Ninja \
+          -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+          -DANDROID_ABI=${{ matrix.abi }} \
+          -DANDROID_PLATFORM=android-21 \
+          -DAML_DIR=${{ github.workspace }}/AndroidModLoader \
+          -DCMAKE_BUILD_TYPE=Release
+    
+    - name: Build libsampx.so
+      run: |
+        cd sampx-plugins
+        cmake --build android/build-${{ matrix.abi }} --config Release -j$(nproc)
+    
+    - name: Verify build
+      run: |
+        cd sampx-plugins
+        ls -lh android/build-${{ matrix.abi }}/libsampx.so
+        file android/build-${{ matrix.abi }}/libsampx.so
+    
+    - name: Upload artifact
+      uses: actions/upload-artifact@v3
+      with:
+        name: libsampx-${{ matrix.abi }}
+        path: sampx-plugins/android/build-${{ matrix.abi }}/libsampx.so
+        retention-days: 30
+    
+  package-release:
+    needs: build-android
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Download armeabi-v7a
+      uses: actions/download-artifact@v3
+      with:
+        name: libsampx-armeabi-v7a
+        path: libs/armeabi-v7a
+    
+    - name: Download arm64-v8a
+      uses: actions/download-artifact@v3
+      with:
+        name: libsampx-arm64-v8a
+        path: libs/arm64-v8a
+    
+    - name: Create release package
+      run: |
+        ls -R libs/
+        cd libs
+        zip -r ../libsampx-android.zip .
+        cd ..
+        echo "Package contents:"
+        unzip -l libsampx-android.zip
+    
+    - name: Upload combined package
+      uses: actions/upload-artifact@v3
+      with:
+        name: libsampx-android-all
+        path: libsampx-android.zip
+        retention-days: 90
